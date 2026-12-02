@@ -2,7 +2,15 @@
 const showcaseKeyboard={KeyW:0,KeyA:0,KeyS:0,KeyD:0},showcasePadKeys={KeyW:0,KeyA:0,KeyS:0,KeyD:0};
 let showcaseTouchVec={x:0,y:0},showcasePadButtons=[];
 addEventListener('keydown',e=>{if(e.code in showcaseKeyboard)showcaseKeyboard[e.code]=1},true);
-addEventListener('keyup',e=>{if(e.code in showcaseKeyboard)showcaseKeyboard[e.code]=0},true);
+// The early handoff prelude observes keyup before the legacy listener consumes it.
+// Keep a local listener as a fallback for isolated input harnesses.
+function showcaseReleaseKeyboard(code){
+  if(!Object.hasOwn(showcaseKeyboard,code))return;
+  showcaseKeyboard[code]=0;
+  showcaseMergeMoveKeys();
+}
+globalThis.showcaseReleaseKeyboard=showcaseReleaseKeyboard;
+addEventListener('keyup',e=>showcaseReleaseKeyboard(e.code),true);
 addEventListener('blur',()=>{for(const k in showcaseKeyboard)showcaseKeyboard[k]=0;showcaseTouchVec={x:0,y:0}},true);
 function showcaseMergeMoveKeys(){
   const touch={KeyW:showcaseTouchVec.y<-.28,KeyS:showcaseTouchVec.y>.28,KeyA:showcaseTouchVec.x<-.28,KeyD:showcaseTouchVec.x>.28};
