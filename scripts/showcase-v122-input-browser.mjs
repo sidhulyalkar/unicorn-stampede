@@ -39,6 +39,14 @@ async function check(label,engine){
     }));
     if(Math.hypot(moved.x-start.x,moved.y-start.y)<12||moved.paint<=start.paint)
       throw Error(label+' real WASD movement/painting absent '+JSON.stringify({start,moved}));
+    // A legacy capture-phase keyup handler used to stop the later input
+    // adapter from clearing its held state. Verify release across simulation
+    // frames, not just the raw DOM event, before testing the tutorial.
+    const released=await page.evaluate(()=>({
+      raw:!!K.KeyD,adapter:!!showcaseKeyboard.KeyD
+    }));
+    if(released.raw||released.adapter)
+      throw Error(label+' released D remained held '+JSON.stringify(released));
     // Legacy Shift is deliberately disabled in the showcase. Neither side may
     // trigger Smart Attention, including repeated taps that caused Sticky Keys.
     for(const key of ['ShiftLeft','ShiftRight']){
@@ -107,10 +115,37 @@ async function check(label,engine){
     await page.keyboard.press('ShiftRight');
     if(await page.evaluate(()=>caps[0])!==tutorialBefore.captain)
       throw Error(label+' Shift should not work in tutorial');
-    await page.keyboard.press('f');
-    const tutorialAfter=await page.evaluate(()=>({captain:caps[0],step:intro.step}));
-    if(tutorialAfter.captain===tutorialBefore.captain||tutorialAfter.step!==4)
+    // Observe the exact synchronous transition independently of frame timing.
+    // A real MOVE + F gesture is allowed to advance to step 5 on the next
+    // simulation frame while movement remains held.
+    await page.evaluate(()=>{
+      globalThis.__tutorialHandoffs=[];
+      showcaseHooks.on('cycle:after','test.real-tutorial-handoff',()=>{
+        __tutorialHandoffs.push({captain:caps[0],step:intro.step,level});
+      });
+    });
+    await page.keyboard.down('d');
+    await page.waitForFunction(()=>Math.hypot(unis[caps[0]].vx,unis[caps[0]].vy)>35);
+    try{await page.keyboard.press('f')}finally{await page.keyboard.up('d')}
+    const tutorialAfter=await page.evaluate(()=>({
+      captain:caps[0],step:intro.step,handoffs:__tutorialHandoffs,
+      held:!!showcaseKeyboard.KeyD||!!K.KeyD
+    }));
+    if(tutorialAfter.captain===tutorialBefore.captain||
+      tutorialAfter.handoffs.length!==1||
+      tutorialAfter.handoffs[0].step!==4||
+      tutorialAfter.handoffs[0].level!==0||
+      tutorialAfter.handoffs[0].captain!==tutorialAfter.captain||
+      ![4,5].includes(tutorialAfter.step)||tutorialAfter.held)
       throw Error(label+' F did not advance tutorial handoff '+JSON.stringify(tutorialAfter));
+    // Explicitly demonstrate the next skill if no frame has done so yet.
+    if(tutorialAfter.step===4){
+      await page.keyboard.down('d');
+      try{await page.waitForFunction(()=>intro.step===5)}
+      finally{await page.keyboard.up('d')}
+    }
+    await page.waitForFunction(()=>intro.step===5&&!showcaseKeyboard.KeyD&&!K.KeyD);
+    await page.evaluate(()=>showcaseHooks.off('cycle:after','test.real-tutorial-handoff'));
     await page.screenshot({path:'dist/arcade/'+label+'-input.png'});
     if(errors.length)throw Error(label+' browser errors '+errors.join('|'));
     const report={browser:label,setup,start,moved,captain,beforeDash,afterDash};
